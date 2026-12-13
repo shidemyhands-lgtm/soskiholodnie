@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>PepeUpz — Админ-панель</title>
+<style>
+  :root{--bg:#1d1b2b;--card:#2a2740;--line:rgba(255,255,255,.1);--accent:#a72bdf;--text:#fff;--muted:#b9b3cf;--ok:#3ddc84;--bad:#ff5a5a}
+  *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+  body{background:var(--bg);color:var(--text);min-height:100vh;padding:16px;max-width:720px;margin:0 auto}
+  h1{font-size:20px;margin-bottom:14px}
+  .tabs{display:flex;gap:8px;margin-bottom:14px}
+  .tab{flex:1;padding:11px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--muted);font-weight:700;font-size:14px;cursor:pointer}
+  .tab.active{background:linear-gradient(120deg,#8a3bff,#c13bff);color:#fff;border-color:transparent}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-bottom:12px}
+  .card.done{opacity:.85}
+  .row{display:flex;gap:10px;align-items:center}
+  .ico{font-size:34px;width:48px;text-align:center}
+  .title{font-size:15px;line-height:1.35}
+  .title b{color:#f3d6ff}
+  .meta{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.5}
+  .btns{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+  .btn{flex:1;min-width:130px;text-align:center;text-decoration:none;border:0;border-radius:11px;padding:11px 10px;font-weight:700;font-size:13px;cursor:pointer;color:#fff}
+  .btn.profile{background:#2b8cff}
+  .btn.reject{background:#4b2a38;color:#ff9d9d}
+  .btn.close{background:#1f6b45}
+  .badge{display:inline-flex;gap:6px;align-items:center;font-weight:800;font-size:14px;margin-top:10px}
+  .badge.ok{color:var(--ok)}.badge.bad{color:var(--bad)}
+  .empty{text-align:center;color:var(--muted);padding:40px 10px}
+  .login{max-width:360px;margin:20vh auto;text-align:center}
+  .login input{width:100%;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:#fff;margin:12px 0;font-size:15px}
+  .login .btn{width:100%;background:var(--accent)}
+  .err{color:var(--bad);font-size:13px;min-height:18px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+(function(){
+  const app=document.getElementById('app');
+  let token=localStorage.getItem('pepeAdminToken')||'';
+  let tab='open', counts={open:0,closed:0}, timer=null, lastOpen=-1;
+
+  const el=(t,c,txt)=>{const e=document.createElement(t);if(c)e.className=c;if(txt!=null)e.textContent=txt;return e};
+  const fmt=ts=>new Date(ts).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+
+  async function api(path,method){
+    const r=await fetch(path,{method:method||'GET',headers:{'x-admin-token':token}});
+    if(r.status===401){logout();throw new Error('auth');}
+    return r.json();
+  }
+  function logout(){localStorage.removeItem('pepeAdminToken');token='';clearInterval(timer);renderLogin('Неверный токен');}
+
+  function renderLogin(msg){
+    app.replaceChildren();
+    const box=el('div','login');
+    box.append(el('h1','','🔐 Админ-панель'));
+    const inp=el('input');inp.type='password';inp.placeholder='ADMIN_TOKEN';
+    const btn=el('button','btn','Войти');
+    const err=el('div','err',msg||'');
+    const go=()=>{token=inp.value.trim();if(!token)return;localStorage.setItem('pepeAdminToken',token);start();};
+    btn.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter')go()};
+    box.append(inp,btn,err);app.append(box);
+  }
+
+  function renderShell(){
+    app.replaceChildren();
+    app.append(el('h1','','🎁 Заявки на вывод'));
+    const tabs=el('div','tabs');tabs.id='tabs';
+    const t1=el('button','tab'+(tab==='open'?' active':''),`Активные (${counts.open})`);
+    const t2=el('button','tab'+(tab==='closed'?' active':''),`Закрытые заявки (${counts.closed})`);
+    t1.onclick=()=>{tab='open';load();};t2.onclick=()=>{tab='closed';load();};
+    tabs.append(t1,t2);app.append(tabs);
+    const list=el('div');list.id='list';app.append(list);
+  }
+
+  async function act(id,what){
+    if(what==='reject'&&!confirm('Отклонить заявку? Предмет вернётся пользователю.'))return;
+    try{const r=await api(`/api/admin/withdrawals/${id}/${what}`,'POST');if(r.error)alert('Ошибка: '+r.error);}catch(_){}
+    load();
+  }
+
+  function card(w){
+    const c=el('div','card'+(w.status!=='pending'?' done':''));
+    const top=el('div','row');
+    top.append(el('div','ico',w.item.icon||'🎁'));
+    const t=el('div','title');
+    t.append('Пользователь хочет вывести ');
+    t.append(Object.assign(el('b'),{textContent:w.item.name}));
+    t.append(` (${w.item.value} ★)`);
+    top.append(t);c.append(top);
+
+    const meta=el('div','meta');
+    const who=`${w.user.name}${w.user.username?' @'+w.user.username:''} · id ${w.user.id}`;
+    meta.append(el('div','','👤 Заявитель: '+who));
+    meta.append(el('div','',w.recipient.mode==='gift'?`🎯 Получатель подарка: @${w.recipient.username}`:'🎯 Получатель: сам заявитель'));
+    meta.append(el('div','',`#${w.id} · создана ${fmt(w.createdAt)}`+(w.closedAt?` · обработана ${fmt(w.closedAt)}`:'')));
+    c.append(meta);
+
+    if(w.status==='pending'){
+      const b=el('div','btns');
+      const p=el('a','btn profile','👤 Перейти в профиль');p.href=w.recipient.profileUrl;p.target='_blank';p.rel='noopener';
+      b.append(p);
+      if(w.recipient.mode==='gift'){
+        const p2=el('a','btn profile','🙋 Профиль заявителя');p2.href=w.user.profileUrl;p2.target='_blank';p2.rel='noopener';b.append(p2);
+      }
+      const rj=el('button','btn reject','❌ Отклонить заявку');rj.onclick=()=>act(w.id,'reject');
+      const cl=el('button','btn close','✅ Закрыть заявку');cl.onclick=()=>act(w.id,'close');
+      b.append(rj,cl);c.append(b);
+    }else{
+      c.append(w.status==='closed'?el('div','badge ok','✅ Закрыта'):el('div','badge bad','❌ Отклонена'));
+    }
+    return c;
+  }
+
+  async function load(){
+    let data;
+    try{data=await api('/api/admin/withdrawals?tab='+(tab==='closed'?'closed':'open'));}catch(e){return;}
+    counts=data.counts;
+    renderShell();
+    const list=document.getElementById('list');
+    if(!data.withdrawals.length)list.append(el('div','empty',tab==='open'?'Новых заявок нет':'Закрытых заявок пока нет'));
+    data.withdrawals.forEach(w=>list.append(card(w)));
+    if(lastOpen>=0&&counts.open>lastOpen){document.title='🔔 Новая заявка!';setTimeout(()=>document.title='PepeUpz — Админ-панель',4000);}
+    lastOpen=counts.open;
+  }
+
+  function start(){
+    load();clearInterval(timer);timer=setInterval(load,5000);
+  }
+  token?start():renderLogin();
+})();
+</script>
+</body>
+</html>
